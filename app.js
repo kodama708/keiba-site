@@ -137,9 +137,7 @@ function renderList(){
   fillSelect($('f-type'), [...new Set(bets.map(b => b.type).filter(Boolean))].map(c => [c, c]), 'すべて');
   const fm = $('f-month').value, fc = $('f-course').value, ft = $('f-type').value;
   const arr = sortBets(bets.filter(b => (!fm || String(b.date).startsWith(fm)) && (!fc || b.course === fc) && (!ft || b.type === ft)));
-  const s = stats(arr);
   $('l-count').textContent = arr.length + '件';
-  $('l-tot').innerHTML = `<span>購入 <b>${yen(s.stake)}</b></span><span>払戻 <b>${yen(s.pay)}</b></span><span>収支 <b class="${cls(s.profit)}">${pm(s.profit)}</b></span><span>回収率 <b>${pct(s.roi)}</b></span>`;
   $('l-table').innerHTML = bets.length ? betRows(arr) : emptyAll();
 }
 ['f-month', 'f-course', 'f-type'].forEach(id => $(id).addEventListener('change', renderList));
