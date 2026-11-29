@@ -5,7 +5,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = n => Math.round(n).toLocaleString('ja-JP');
 const yen = n => num(n) + '円';
-const pm = n => n > 0 ? '+' + yen(n) : n < 0 ? '−' + yen(-n) : '±0円';
+// 収支の書き方：勝ちは「+1,200円」、負けは「寄付金 3,210円」
+const pm = n => n > 0 ? '+' + yen(n) : n < 0 ? '寄付金 ' + yen(-n) : '±0円';
 const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const pct = r => r == null ? '—' : (r * 100).toFixed(1) + '%';
 const COURSES = ['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
@@ -104,12 +105,12 @@ function drawChart(){
   const days = Object.keys(byDay).sort(); let c = 0; const pts = days.map(d => ({ d, v: c += byDay[d] }));
   if (!pts.length){ svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">記録がたまると、ここに推移が描かれます</text>`; $('chartcap').textContent = ''; return; }
   const series = [{ d: '', v: 0 }, ...pts], small = W < 520;
-  const pl = small ? 8 : 62, pr = small ? 8 : 16, pt = 24, pb = 28;
+  const pl = small ? 8 : 104, pr = small ? 8 : 16, pt = 24, pb = 28;
   const vs = series.map(p => p.v), lo = Math.min(0, ...vs), hi = Math.max(0, ...vs), span = (hi - lo) || 1;
   const x = i => pl + (W - pl - pr) * (series.length === 1 ? 0 : i / (series.length - 1));
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / span);
   let d = `M${x(0)},${y(0)}`; series.forEach((p, i) => { if (i) d += `H${x(i)}V${y(p.v)}`; });
-  const last = series[series.length - 1], col = last.v >= 0 ? 'var(--red)' : 'var(--blue)';
+  const last = series[series.length - 1], col = last.v >= 0 ? 'var(--red)' : 'var(--ink)';
   const tick = v => small ? '' : `<text x="${pl - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${esc(pm(v))}</text>`;
   svg.innerHTML = `<line x1="${pl}" x2="${W - pr}" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" stroke-width="1.5"/>
   ${tick(0)}${hi > 0 ? tick(hi) : ''}${lo < 0 ? tick(lo) : ''}
