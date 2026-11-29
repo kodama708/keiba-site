@@ -70,17 +70,52 @@ const fmtDate = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
 // ---------- 表示 ----------
+// 1レース分の馬券を、レースごとの塊にまとめる（並びは sortBets 済みの前提）
+function groupRaces(arr){
+  const out = [], idx = {};
+  arr.forEach(b => { const k = `${b.date}|${b.course}|${b.raceNo}`; if (!(k in idx)){ idx[k] = out.length; out.push({ b, list: [] }); } out[idx[k]].list.push(b); });
+  return out;
+}
+const sumText = list => { const s = stats(list); return `${list.length}点・${s.n ? pm(s.profit) : '未確定'}`; };
+const sumCls = list => { const s = stats(list); return s.n ? cls(s.profit) : ''; };
+// 馬券1点＝2行（1行目：的中印・券種・買い目・収支／2行目：人気・オッズと購入→払戻）
+function betLine(b){
+  const done = b.payout != null, hit = done && +b.payout > 0, p = done ? (+b.payout) - (+b.stake || 0) : 0;
+  const pop = b.ninki != null ? esc(b.ninki) + '番人気' : '', odds = b.odds != null ? esc(b.odds) + '倍' : '';
+  const po = [pop, odds].filter(Boolean).join('・');
+  return `<div class="bet click ${hit ? 'hit' : ''}" data-id="${esc(b.id)}" tabindex="0" role="button">
+    <div class="l1"><span class="stamp">${hit ? '的中' : ''}</span><span class="mark">${esc(b.type)}</span><span class="sel">${esc(b.selection)}</span><b class="pf ${done ? cls(p) : ''}">${done ? esc(pm(p)) : '<span class="pend">未確定</span>'}</b></div>
+    <div class="l2">${po ? po + '　' : ''}${yen(+b.stake || 0)} → ${done ? yen(+b.payout) : '未確定'}</div></div>`;
+}
+function raceBlock({ b, list }){
+  return `<div class="rblock"><div class="rhead"><span class="rname"><span class="rdate">${fmtDate(b.date)}</span><b>${esc(b.course)}${b.raceNo ? esc(b.raceNo) + 'R' : ''}</b>${b.raceName ? `<small>${esc(b.raceName)}</small>` : ''}</span><span class="rsum ${sumCls(list)}">${esc(sumText(list))}</span></div>${list.map(betLine).join('')}</div>`;
+}
 function betRows(arr){
   if (!arr.length) return '<div class="empty"><p>該当する馬券はありません。</p></div>';
-  return `<table class="stack"><thead><tr><th>日付</th><th>レース</th><th>馬券</th><th class="n">人気・オッズ</th><th class="n">購入</th><th class="n">払戻</th><th class="n">収支</th></tr></thead><tbody>${arr.map(b => {
-    const done = b.payout != null, p = done ? (+b.payout) - (+b.stake || 0) : 0;
-    return `<tr class="click ${done && +b.payout > 0 ? 'hit' : ''}" data-id="${esc(b.id)}" tabindex="0"><td data-l="日付">${fmtDate(b.date)}</td>
-    <td class="race" data-l="レース"><b>${esc(b.course)}${b.raceNo ? esc(b.raceNo) + 'R' : ''}</b>${b.raceName ? `<small>${esc(b.raceName)}</small>` : ''}</td>
-    <td data-l="馬券"><span class="mark">${esc(b.type)}</span>${esc(b.selection)}</td>
-    <td class="n" data-l="人気・オッズ">${b.ninki != null ? esc(b.ninki) + '番人気' : '—'}${b.odds != null ? ' / ' + esc(b.odds) + '倍' : ''}</td>
-    <td class="n" data-l="購入">${yen(+b.stake || 0)}</td>
-    <td class="n" data-l="払戻">${done ? yen(+b.payout) : '<span class="pend">未確定</span>'}</td>
-    <td class="n ${cls(p)}" data-l="収支">${done ? pm(p) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+  return `<div class="races">${groupRaces(arr).map(raceBlock).join('')}</div>`;
+}
+// 週の数え方：その月の何回目の開催週か。火〜月を1週とし、その週の日曜日がある月の「第◯週」とする（祝日の月曜開催は前の土日と同じ週）
+function weekOf(dateStr){
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]), w = d.getDay();
+  const sun = new Date(d); sun.setDate(d.getDate() + (w === 0 ? 0 : w === 1 ? -1 : 7 - w));
+  return { y: sun.getFullYear(), mo: sun.getMonth() + 1, wk: Math.ceil(sun.getDate() / 7) };
+}
+const openGroups = new Set(); let openInit = false;
+function foldTree(arr, openAll){
+  if (!arr.length) return '<div class="empty"><p>該当する馬券はありません。</p></div>';
+  const tree = [];
+  arr.forEach(b => { const k = weekOf(b.date) || { y: 0, mo: 0, wk: 0 };
+    let Y = tree.find(t => t.y === k.y); if (!Y) tree.push(Y = { y: k.y, months: [], list: [] });
+    let M = Y.months.find(t => t.mo === k.mo); if (!M) Y.months.push(M = { mo: k.mo, weeks: [], list: [] });
+    let W = M.weeks.find(t => t.wk === k.wk); if (!W) M.weeks.push(W = { wk: k.wk, list: [] });
+    Y.list.push(b); M.list.push(b); W.list.push(b); });
+  if (!openInit && tree.length){ const Y = tree[0], M = Y.months[0], W = M.weeks[0]; openGroups.add(`${Y.y}`); openGroups.add(`${Y.y}-${M.mo}`); openGroups.add(`${Y.y}-${M.mo}-${W.wk}`); openInit = true; }
+  const det = (key, cl, title, list, inner) => `<details class="fold ${cl}" data-k="${key}"${openAll || openGroups.has(key) ? ' open' : ''}><summary><span class="ft">${title}</span><span class="fs ${sumCls(list)}">${esc(sumText(list))}</span></summary><div class="fbody">${inner}</div></details>`;
+  const range = list => { const ds = [...new Set(list.map(b => b.date))].sort(); if (ds.length < 2) return fmtDate(ds[0]); const e = ds[ds.length - 1], same = e.slice(0, 7) === ds[0].slice(0, 7); return `${fmtDate(ds[0])}〜${same ? fmtDate(e).replace(/^\d+\//, '') : fmtDate(e)}`; };
+  return tree.map(Y => det(`${Y.y}`, 'fy', Y.y ? `${Y.y}年` : '日付なし', Y.list,
+    Y.months.map(M => det(`${Y.y}-${M.mo}`, 'fm', `${M.mo}月`, M.list,
+      M.weeks.map(W => det(`${Y.y}-${M.mo}-${W.wk}`, 'fw', `第${W.wk}週<small>${range(W.list)}</small>`, W.list, betRows(W.list))).join(''))).join(''))).join('');
 }
 const emptyAll = () => `<div class="empty"><p>まだ記録がありません。</p><p><a href="#add">入力</a>から記録するか、Claude に話しかけてください。</p></div>`;
 
@@ -132,13 +167,13 @@ function fillSelect(el, opts, allLabel){
 }
 function renderList(){
   const months = [...new Set(bets.map(b => String(b.date).slice(0, 7)))].sort().reverse();
-  fillSelect($('f-month'), months.map(m => [m, m.replace(/^(\d{4})-(\d{2})$/, (_, y, mo) => `${y}年${+mo}月`)]), 'すべての期間');
+  fillSelect($('f-month'), months.map(m => [m, m.replace(/^(\d{4})-(\d{2})$/, (_, y, mo) => `${y}年${+mo}月`)]), 'すべて');
   fillSelect($('f-course'), [...new Set(bets.map(b => b.course).filter(Boolean))].map(c => [c, c]), 'すべて');
   fillSelect($('f-type'), [...new Set(bets.map(b => b.type).filter(Boolean))].map(c => [c, c]), 'すべて');
   const fm = $('f-month').value, fc = $('f-course').value, ft = $('f-type').value;
   const arr = sortBets(bets.filter(b => (!fm || String(b.date).startsWith(fm)) && (!fc || b.course === fc) && (!ft || b.type === ft)));
   $('l-count').textContent = arr.length + '件';
-  $('l-table').innerHTML = bets.length ? betRows(arr) : emptyAll();
+  $('l-table').innerHTML = bets.length ? foldTree(arr, !!(fm || fc || ft)) : emptyAll();
 }
 ['f-month', 'f-course', 'f-type'].forEach(id => $(id).addEventListener('change', renderList));
 
@@ -194,8 +229,8 @@ function openEdit(id){
   $('b-save').textContent = '修正を保存'; $('b-del').hidden = false; $('b-cancel').hidden = false;
   keepForm = true; location.hash = 'add';
 }
-document.addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) openEdit(tr.dataset.id); });
-document.addEventListener('keydown', e => { if (e.key === 'Enter'){ const tr = e.target.closest?.('tr[data-id]'); if (tr) openEdit(tr.dataset.id); } });
+document.addEventListener('click', e => { const tr = e.target.closest('.bet[data-id]'); if (tr) openEdit(tr.dataset.id); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter'){ const tr = e.target.closest?.('.bet[data-id]'); if (tr) openEdit(tr.dataset.id); } });
 
 const numOrNull = v => v === '' ? null : Number(v);
 function busy(on){ ['b-save', 'b-del', 'b-cancel'].forEach(id => $(id).disabled = on); }
@@ -261,6 +296,8 @@ function route(){
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+// 折りたたみの開け閉めを覚えておく（絞り込みを変えても戻らないように）
+$('l-table').addEventListener('toggle', e => { const d = e.target; if (!d.matches?.('details.fold') || $('f-month').value || $('f-course').value || $('f-type').value) return; d.open ? openGroups.add(d.dataset.k) : openGroups.delete(d.dataset.k); }, true);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
 resetForm(); route(); renderAll(); sync();
 }
