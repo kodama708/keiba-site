@@ -7,6 +7,8 @@ const num = n => Math.round(n).toLocaleString('ja-JP');
 const yen = n => num(n) + '円';
 // 収支の書き方：勝ちは「+1,200円」、負けは「寄付 3,210円」
 const pm = n => n > 0 ? '+' + yen(n) : n < 0 ? '寄付 ' + yen(-n) : '±0円';
+// 大きな数字用：「寄付」の文字だけ小さくして、金額は大きいまま
+const pmHtml = n => n < 0 ? `<small class="kifu">寄付</small>${esc(yen(-n))}` : esc(pm(n));
 const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const pct = r => r == null ? '—' : (r * 100).toFixed(1) + '%';
 const COURSES = ['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
@@ -85,15 +87,15 @@ const emptyAll = () => `<div class="empty"><p>まだ記録がありません。<
 function renderHome(){
   const ym = today().slice(0, 7);
   const all = stats(bets), m = stats(bets.filter(b => String(b.date).startsWith(ym)));
-  $('h-total').textContent = all.n ? pm(all.profit) : '—';
+  $('h-total').innerHTML = all.n ? pmHtml(all.profit) : '—';
   $('h-total').className = 'val ' + cls(all.profit);
   $('h-totalsub').textContent = all.n ? `購入 ${yen(all.stake)}／払戻 ${yen(all.pay)}` : '記録がまだありません';
   $('h-kpis').innerHTML = [
-    ['今月の収支', m.n ? pm(m.profit) : '—', cls(m.profit)],
+    ['今月の収支', m.n ? pmHtml(m.profit) : '—', cls(m.profit), true],
     ['通算回収率', pct(all.roi), all.roi >= 1 ? 'pos' : ''],
     ['通算的中率', pct(all.hit), ''],
     ['馬券の数', all.n + '点' + (all.pending ? `（未確定${all.pending}）` : ''), '']
-  ].map(([l, v, c]) => `<div><span>${l}</span><b class="${c}">${esc(v)}</b></div>`).join('');
+  ].map(([l, v, c, html]) => `<div><span>${l}</span><b class="${c}">${html ? v : esc(v)}</b></div>`).join('');
   $('h-recent').innerHTML = bets.length ? betRows(sortBets(bets).slice(0, 5)) : emptyAll();
   drawChart();
 }
