@@ -74,13 +74,13 @@ function betRows(arr){
   if (!arr.length) return '<div class="empty"><p>該当する馬券はありません。</p></div>';
   return `<table class="stack"><thead><tr><th>日付</th><th>レース</th><th>馬券</th><th class="n">人気・オッズ</th><th class="n">購入</th><th class="n">払戻</th><th class="n">収支</th></tr></thead><tbody>${arr.map(b => {
     const done = b.payout != null, p = done ? (+b.payout) - (+b.stake || 0) : 0;
-    return `<tr class="click ${done && +b.payout > 0 ? 'hit' : ''}" data-id="${esc(b.id)}" tabindex="0"><td>${fmtDate(b.date)}</td>
-    <td class="race"><b>${esc(b.course)}${b.raceNo ? esc(b.raceNo) + 'R' : ''}</b>${b.raceName ? `<small>${esc(b.raceName)}</small>` : ''}</td>
-    <td><span class="mark">${esc(b.type)}</span>${esc(b.selection)}</td>
-    <td class="n">${b.ninki != null ? esc(b.ninki) + '番人気' : '—'}${b.odds != null ? ' / ' + esc(b.odds) + '倍' : ''}</td>
-    <td class="n">${yen(+b.stake || 0)}</td>
-    <td class="n">${done ? yen(+b.payout) : '<span class="pend">未確定</span>'}</td>
-    <td class="n ${cls(p)}">${done ? pm(p) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+    return `<tr class="click ${done && +b.payout > 0 ? 'hit' : ''}" data-id="${esc(b.id)}" tabindex="0"><td data-l="日付">${fmtDate(b.date)}</td>
+    <td class="race" data-l="レース"><b>${esc(b.course)}${b.raceNo ? esc(b.raceNo) + 'R' : ''}</b>${b.raceName ? `<small>${esc(b.raceName)}</small>` : ''}</td>
+    <td data-l="馬券"><span class="mark">${esc(b.type)}</span>${esc(b.selection)}</td>
+    <td class="n" data-l="人気・オッズ">${b.ninki != null ? esc(b.ninki) + '番人気' : '—'}${b.odds != null ? ' / ' + esc(b.odds) + '倍' : ''}</td>
+    <td class="n" data-l="購入">${yen(+b.stake || 0)}</td>
+    <td class="n" data-l="払戻">${done ? yen(+b.payout) : '<span class="pend">未確定</span>'}</td>
+    <td class="n ${cls(p)}" data-l="収支">${done ? pm(p) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
 }
 const emptyAll = () => `<div class="empty"><p>まだ記録がありません。</p><p><a href="#add">入力</a>から記録するか、Claude に話しかけてください。</p></div>`;
 
