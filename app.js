@@ -5,8 +5,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = n => Math.round(n).toLocaleString('ja-JP');
 const yen = n => num(n) + '円';
-// 収支の書き方：勝ちは「+1,200円」、負けは「寄付金 3,210円」
-const pm = n => n > 0 ? '+' + yen(n) : n < 0 ? '寄付金 ' + yen(-n) : '±0円';
+// 収支の書き方：勝ちは「+1,200円」、負けは「寄付 3,210円」
+const pm = n => n > 0 ? '+' + yen(n) : n < 0 ? '寄付 ' + yen(-n) : '±0円';
 const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const pct = r => r == null ? '—' : (r * 100).toFixed(1) + '%';
 const COURSES = ['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];

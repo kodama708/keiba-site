@@ -3,7 +3,7 @@
    色を変えたいときは、すぐ下の :root の中だけ触ればOKです。
    light-dark(明るいとき, 暗いとき) の順で書いています。
    --bg 紙の色 / --paper2 囲みの色 / --ink 文字の色
-   --mute 薄い文字 / --hair 細い罫線 / --red 勝ち・強調 / --blue 予備（負け＝寄付金は --ink の黒で表示）
+   --mute 薄い文字 / --hair 細い罫線 / --red 勝ち・強調 / --blue 予備（負け＝寄付は --ink の黒で表示）
    ========================================================== */
 :root{color-scheme:light dark;--bg:light-dark(#f3ecdc,#1b1915);--paper2:light-dark(#ebe2cc,#24211c);--ink:light-dark(#1b1813,#ece5d3);--mute:light-dark(#6b6253,#a69d8a);--rule:light-dark(#1b1813,#ece5d3);--hair:light-dark(#c9bc9f,#4a443a);--red:light-dark(#c4161c,#ff6a5e);--blue:light-dark(#1d3f8f,#8fb0ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
