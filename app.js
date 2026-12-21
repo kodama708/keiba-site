@@ -136,27 +136,46 @@ function renderHome(){
 }
 
 const svg = $('chart');
+const RANGES = ['1m', '3m', '1y', 'all'];
+function chartRange(){ const r = store.get('keiba.range'); return RANGES.includes(r) ? r : 'all'; }
+function rangeStart(r){
+  if (r === 'all') return '';
+  const d = new Date(); d.setMonth(d.getMonth() - (r === '1m' ? 1 : r === '3m' ? 3 : 12)); d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+$('rng').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; store.set('keiba.range', b.dataset.r); drawChart(); });
 function drawChart(){
   const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return;
-  const byDay = {}; bets.filter(b => b.payout != null).forEach(b => { byDay[b.date] = (byDay[b.date] || 0) + (+b.payout) - (+b.stake || 0); });
+  // 表示する範囲（12/21）：選んだ範囲の初日を0円として、その期間の収支を描く
+  const rk = chartRange(), from = rangeStart(rk);
+  document.querySelectorAll('#rng button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === rk));
+  const byDay = {}; bets.filter(b => b.payout != null && (!from || String(b.date) >= from)).forEach(b => { byDay[b.date] = (byDay[b.date] || 0) + (+b.payout) - (+b.stake || 0); });
   const days = Object.keys(byDay).sort(); let c = 0; const pts = days.map(d => ({ d, v: c += byDay[d] }));
-  if (!pts.length){ svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">記録がたまると、ここに推移が描かれます</text>`; $('chartcap').textContent = ''; return; }
+  if (!pts.length){ svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">${from ? 'この期間の確定した馬券はまだありません' : '記録がたまると、ここに推移が描かれます'}</text>`; $('chartcap').textContent = ''; return; }
   const series = [{ d: '', v: 0 }, ...pts], small = W < 520;
-  const pl = small ? 8 : 104, pr = small ? 8 : 16, pt = 24, pb = 28;
+  // 12/21 見た目を直した：細い直線・点は最後だけ・0円より上は薄い赤／下は薄い灰色で塗る・横線は0円だけ
+  const pl = small ? 6 : 104, pr = small ? 6 : 16, pt = 26, pb = 22;
   const vs = series.map(p => p.v), lo = Math.min(0, ...vs), hi = Math.max(0, ...vs), span = (hi - lo) || 1;
   const x = i => pl + (W - pl - pr) * (series.length === 1 ? 0 : i / (series.length - 1));
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / span);
-  let d = `M${x(0)},${y(0)}`; series.forEach((p, i) => { if (i) d += `H${x(i)}V${y(p.v)}`; });
+  const line = series.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const y0 = y(0), area = `${line}L${x(series.length - 1).toFixed(1)},${y0}L${x(0).toFixed(1)},${y0}Z`;
   const last = series[series.length - 1], col = last.v >= 0 ? 'var(--red)' : 'var(--ink)';
+  const lx = x(series.length - 1), ly = y(last.v);
   const tick = v => small ? '' : `<text x="${pl - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${esc(pm(v))}</text>`;
-  svg.innerHTML = `<line x1="${pl}" x2="${W - pr}" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" stroke-width="1.5"/>
+  svg.innerHTML = `<defs>
+    <clipPath id="cUp"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath>
+    <clipPath id="cDn"><rect x="0" y="${y0}" width="${W}" height="${H - y0}"/></clipPath></defs>
+  <path d="${area}" fill="var(--red)" opacity=".13" clip-path="url(#cUp)"/>
+  <path d="${area}" fill="currentColor" opacity=".10" clip-path="url(#cDn)"/>
+  <line x1="${pl}" x2="${W - pr}" y1="${y0}" y2="${y0}" stroke="currentColor" stroke-width="1" opacity=".55"/>
   ${tick(0)}${hi > 0 ? tick(hi) : ''}${lo < 0 ? tick(lo) : ''}
-  <path class="line" d="${d}" fill="none" stroke="${col}" stroke-width="3" stroke-linejoin="round"/>
-  ${series.map((p, i) => i ? `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="${col}"/>` : '').join('')}
-  <text x="${Math.min(x(series.length - 1), W - pr)}" y="${Math.max(y(last.v) - 10, 14)}" text-anchor="end" font-size="15" font-weight="700" fill="${col}">${esc(pm(last.v))}</text>
-  <text x="${x(1)}" y="${H - 8}" font-size="12" fill="currentColor" opacity=".7" text-anchor="${series.length > 2 ? 'middle' : 'start'}">${fmtDate(pts[0].d)}</text>
-  ${pts.length > 1 ? `<text x="${W - pr}" y="${H - 8}" font-size="12" fill="currentColor" opacity=".7" text-anchor="end">${fmtDate(pts[pts.length - 1].d)}</text>` : ''}`;
-  $('chartcap').textContent = `${pts.length}開催日分。払戻が確定した馬券のみ。`;
+  <path class="line" d="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="${lx}" cy="${ly}" r="4" fill="${col}"/>
+  <text x="${Math.min(lx, W - pr)}" y="${Math.max(ly - 10, 14)}" text-anchor="end" font-size="15" font-weight="700" fill="${col}" font-family="Shippori Mincho B1, serif">${esc(pm(last.v))}</text>
+  <text x="${pl}" y="${H - 4}" font-size="12" fill="currentColor" opacity=".6">${fmtDate(pts[0].d)}</text>
+  ${pts.length > 1 ? `<text x="${W - pr}" y="${H - 4}" font-size="12" fill="currentColor" opacity=".6" text-anchor="end">${fmtDate(pts[pts.length - 1].d)}</text>` : ''}`;
+  $('chartcap').textContent = `${from ? 'この期間の収支・' : '通算・'}${pts.length}開催日分。払戻が確定した馬券のみ。`;
 }
 const ro = new ResizeObserver(drawChart); ro.observe(svg);
 
@@ -293,7 +312,7 @@ function route(){
   if (p === 'add' && !keepForm) resetForm();
   keepForm = false;
   if (p === 'home') requestAnimationFrame(drawChart);
-  window.scrollTo(0, 0);
+  document.querySelectorAll('.pscroll').forEach(el => { el.scrollTop = 0; });
 }
 window.addEventListener('hashchange', route);
 // 折りたたみの開け閉めを覚えておく（絞り込みを変えても戻らないように）

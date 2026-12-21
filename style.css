@@ -119,3 +119,45 @@ tr.click:hover td{background:var(--paper2)}
 .toast.on{display:block}
 @media(min-width:900px){.toast{bottom:24px}}
 @media(max-width:600px){.stack td.n{text-align:start}}
+
+/* ---------- 全アプリ共通ルール（12/21、Notion「自作アプリ / 全アプリ共通ルール」） ----------
+   ・画面全体は縦にも横にもスクロールしない ・各面の中身は枠（.pscroll）の中だけでスクロール
+   ・上は時計・電池表示の下にさらに 16px あける ・大きな題字はやめ、上の帯に小さな「馬券」の印と設定 */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 16px) 0 0}
+header.mast{flex:0 0 auto;padding:0 0 8px;border-bottom:4px double var(--rule)}
+.mast .row{align-items:center;flex-wrap:nowrap}
+.mast h1{font-size:20px;letter-spacing:.04em;flex:0 0 auto}
+.mast h1 span{margin:0;padding:1px .3em}
+.mast .meta{flex:1;text-align:center;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gear{flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--mute);text-decoration:none}
+main.wrap{flex:1 1 0;min-height:0;width:100%;display:flex;flex-direction:column}
+main.wrap > .status{flex:0 0 auto}
+section.page.on{flex:1 1 0;min-height:0;display:flex;flex-direction:column;padding:16px 0 0}
+section.page.on > *{flex:0 0 auto}
+section.page.on > .pscroll{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:24px}
+#p-home .big{margin-bottom:4px}
+#p-home .kpis{margin-top:6px}
+#p-home .fig{min-height:240px}
+nav.tabs{position:static;flex:0 0 auto;order:2;padding-bottom:env(safe-area-inset-bottom)}
+.toast{bottom:calc(76px + env(safe-area-inset-bottom))}
+@media(min-width:900px){nav.tabs{order:-1;position:static}}
+/* 一面：スクロールなしで全部収める（12/21）。グラフが残りの高さいっぱいに伸びる */
+#p-home .big{padding:10px 14px;margin:0}
+#p-home .big .lab{font-size:13px}
+#p-home .big .val{font-size:clamp(34px,10vw,44px);margin:2px 0}
+#p-home .big .sub{font-size:13px}
+#p-home .kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;border-top:1px solid var(--rule)}
+#p-home .kpis div{padding:6px 4px !important;border-right:1px solid var(--hair);border-bottom:1px solid var(--hair)}
+#p-home .kpis div:last-child{border-right:0}
+#p-home .kpis b{font-size:16px}
+#p-home .kpis span{font-size:11px;white-space:nowrap}
+#p-home .chartK{margin:14px 0 0;font-size:18px;border-bottom:0;padding-bottom:2px}
+#p-home .fig{flex:1 1 0 !important;min-height:120px;background:none;border-top:2px solid var(--rule)}
+#p-home .figcap{margin:4px 0 10px;font-size:12px}
+/* 収支の推移の範囲ボタン（12/21） */
+.rng{display:flex;gap:0;border:1.5px solid var(--rule)}
+.rng button{font:700 12px "BIZ UDPGothic",sans-serif;min-height:30px;padding:0 9px;border:0;border-left:1px solid var(--hair);background:var(--bg);color:var(--ink);cursor:pointer;white-space:nowrap}
+.rng button:first-child{border-left:0}
+.rng button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#p-home .chartK{align-items:center}

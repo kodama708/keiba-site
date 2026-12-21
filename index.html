@@ -12,12 +12,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700;800&family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261129g">
+<link rel="stylesheet" href="style.css?v=20261221a">
 </head>
 <body>
+<!-- 上の帯（12/21 全アプリ共通ルール）：左に小さな題字「馬券」、真ん中に記録の数、右に設定 -->
 <header class="mast"><div class="wrap row">
-  <h1><span>馬券</span>収支新聞</h1>
-  <div class="meta"><span id="meta">読み込み中…</span><br><a class="gear" href="#settings">設定</a></div>
+  <h1 aria-label="馬券収支新聞"><span>馬券</span></h1>
+  <span class="meta" id="meta">読み込み中…</span>
+  <a class="gear" href="#settings" aria-label="設定"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
 </div></header>
 
 <nav class="tabs" aria-label="面の切り替え">
@@ -32,23 +34,17 @@
 
   <!-- 一面 -->
   <section class="page" id="p-home">
-    <div class="lead">
-      <div>
-        <div class="big">
-          <div class="lab">通算収支</div>
-          <div class="val" id="h-total">—</div>
-          <div class="sub" id="h-totalsub"></div>
-        </div>
-        <div class="kpis" id="h-kpis"></div>
-      </div>
-      <div>
-        <h2 class="kicker">収支の推移<small>通算・開催日ごと</small></h2>
-        <div class="fig"><svg id="chart" role="img" aria-label="通算収支の推移グラフ"></svg></div>
-        <p class="figcap" id="chartcap"></p>
-      </div>
+    <div class="big">
+      <div class="lab">通算収支</div>
+      <div class="val" id="h-total">—</div>
+      <div class="sub" id="h-totalsub"></div>
     </div>
-    <h2 class="kicker" style="margin-top:28px">最近の馬券<small><a href="#list" style="color:inherit">すべて見る</a></small></h2>
-    <div id="h-recent"></div>
+    <!-- 一面はスクロールなしで全部収める（12/21）。最近の馬券は「記録」の面で見る -->
+    <div class="kpis" id="h-kpis"></div>
+    <h2 class="kicker chartK">収支の推移<span class="rng" id="rng" role="group" aria-label="表示する範囲"><button data-r="1m">1か月</button><button data-r="3m">3か月</button><button data-r="1y">1年</button><button data-r="all">すべて</button></span></h2>
+    <div class="fig"><svg id="chart" role="img" aria-label="通算収支の推移グラフ"></svg></div>
+    <p class="figcap" id="chartcap"></p>
+    <div id="h-recent" hidden></div>
   </section>
 
   <!-- 記録 -->
@@ -59,13 +55,16 @@
       <label>競馬場<select id="f-course"></select></label>
       <label>券種<select id="f-type"></select></label>
     </div>
-    <div id="l-table"></div>
-    <p class="note">馬券を押すと、修正や削除ができます。</p>
+    <div class="pscroll">
+      <div id="l-table"></div>
+      <p class="note">馬券を押すと、修正や削除ができます。</p>
+    </div>
   </section>
 
   <!-- 入力 -->
   <section class="page" id="p-add">
     <h2 class="kicker"><span id="a-title">馬券を記録する</span><small id="a-sub"></small></h2>
+    <div class="pscroll">
     <form class="form" id="betform" autocomplete="off">
       <label>日付<input type="date" id="i-date" required></label>
       <label>レース番号<select id="i-raceNo"></select></label>
@@ -85,21 +84,25 @@
       </div>
       <div class="msg" id="a-msg"></div>
     </form>
+    </div>
   </section>
 
   <!-- 分析 -->
   <section class="page" id="p-analysis">
+    <div class="pscroll">
     <div class="grid2">
       <div><h2 class="kicker">券種別成績<small>回収率の縦線は100%</small></h2><div id="a-type"></div></div>
       <div><h2 class="kicker">競馬場別成績</h2><div id="a-course"></div></div>
       <div><h2 class="kicker">人気別成績<small>買い目の人気</small></h2><div id="a-ninki"></div></div>
     </div>
     <p class="note">集計は払戻が確定した馬券のみ。回収率＝払戻÷購入、的中率＝払戻があった馬券÷馬券の数。</p>
+    </div>
   </section>
 
   <!-- 設定 -->
   <section class="page" id="p-settings">
     <h2 class="kicker">設定<small>この端末に保存されます</small></h2>
+    <div class="pscroll">
     <form class="form" id="setform" autocomplete="off">
       <label class="full">記録の置き場所 <small>GitHubのユーザー名/リポジトリ名</small><input id="s-repo" placeholder="kodama708/keiba-data"></label>
       <label class="full">アクセストークン <small>GitHubで作った合言葉。他人に見せないでください</small><input id="s-token" type="password" placeholder="github_pat_…"></label>
@@ -109,10 +112,11 @@
       </div>
       <div class="msg" id="s-msg"></div>
     </form>
+    </div>
   </section>
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=20261129g"></script>
+<script src="app.js?v=20261221a"></script>
 </body>
 </html>
