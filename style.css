@@ -161,3 +161,12 @@ nav.tabs{position:static;flex:0 0 auto;order:2;padding-bottom:env(safe-area-inse
 .rng button:first-child{border-left:0}
 .rng button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #p-home .chartK{align-items:center}
+/* 分析：1区分＝1行で、横スライドなしに全部見せる（12/23） */
+#p-analysis h2.kicker{margin-bottom:0}
+.gt{font-size:14px;font-variant-numeric:tabular-nums}
+.gt th,.gt td{padding:11px 0 11px 5px;text-align:right;white-space:nowrap;vertical-align:baseline}
+.gt th{font-size:12px;font-weight:400;color:var(--mute);padding-top:8px;padding-bottom:6px;border-bottom:1px solid var(--hair)}
+.gt th:first-child,.gt td:first-child{text-align:left;padding-left:0}
+.gt td:first-child{font:700 15px "Shippori Mincho B1",serif}
+.gt td:last-child{font-weight:700}
+@media(max-width:374px){.gt{font-size:12px}.gt th{font-size:11px}.gt td:first-child{font-size:13px}.gt th,.gt td{padding-left:3px}}

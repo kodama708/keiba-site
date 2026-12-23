@@ -196,13 +196,17 @@ function renderList(){
 }
 ['f-month', 'f-course', 'f-type'].forEach(id => $(id).addEventListener('change', renderList));
 
+// 分析の表の金額：10万円以上は「13.9万」と短くして、横にはみ出さないようにする
+const short = n => Math.abs(n) >= 100000 ? (Math.floor(Math.abs(n) / 1000) / 10).toLocaleString('ja-JP', { minimumFractionDigits: 1 }) + '万' : num(Math.abs(n));
+const pmShort = n => n > 0 ? '+' + short(n) : n < 0 ? '寄付 ' + short(n) : '±0';
 function groupTable(keyFn, order){
   const g = {}; bets.forEach(b => { const k = keyFn(b); if (k == null) return; (g[k] = g[k] || []).push(b); });
   let keys = Object.keys(g);
   keys = order ? order.filter(k => g[k]).concat(keys.filter(k => !order.includes(k))) : keys.sort((a, b) => stats(g[b]).stake - stats(g[a]).stake);
   const rows = keys.map(k => [k, stats(g[k])]).filter(([, s]) => s.n);
   if (!rows.length) return '<div class="empty"><p>まだ集計できる馬券がありません。</p></div>';
-  return `<div class="scroll"><table><thead><tr><th>区分</th><th class="n">点数</th><th class="n">購入</th><th class="n">収支</th><th class="n">的中率</th><th style="min-width:120px">回収率</th></tr></thead><tbody>${rows.map(([k, s]) => `<tr><td class="race"><b>${esc(k)}</b></td><td class="n">${s.n}</td><td class="n">${yen(s.stake)}</td><td class="n ${cls(s.profit)}">${pm(s.profit)}</td><td class="n">${pct(s.hit)}</td><td><b class="${s.roi >= 1 ? 'pos' : ''}">${pct(s.roi)}</b><div class="bar"><i class="${s.roi >= 1 ? 'pos' : ''}" style="width:${Math.min((s.roi || 0) / 2, 1) * 100}%"></i></div></td></tr>`).join('')}</tbody></table></div>`;
+  // 1区分＝1行。棒グラフと「円」を省いて、横スライドなしで6項目を全部見せる（単位は見出しの横に書く）
+  return `<table class="gt"><thead><tr><th>区分</th><th>点数</th><th>購入</th><th>収支</th><th>的中率</th><th>回収率</th></tr></thead><tbody>${rows.map(([k, s]) => `<tr><td>${esc(k.replace('番人気', '番'))}</td><td>${s.n}</td><td>${short(s.stake)}</td><td class="${cls(s.profit)}">${pmShort(s.profit)}</td><td>${pct(s.hit)}</td><td class="${s.roi >= 1 ? 'pos' : ''}">${pct(s.roi)}</td></tr>`).join('')}</tbody></table>`;
 }
 const NINKI = ['1〜3番人気', '4〜6番人気', '7〜9番人気', '10〜19番人気', '20番人気以下'];
 const ninkiBand = b => { const n = +b.ninki; if (!n) return null; return NINKI[n <= 3 ? 0 : n <= 6 ? 1 : n <= 9 ? 2 : n <= 19 ? 3 : 4]; };
