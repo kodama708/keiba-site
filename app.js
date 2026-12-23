@@ -13,7 +13,7 @@ const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const pct = r => r == null ? '—' : (r * 100).toFixed(1) + '%';
 const COURSES = ['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
 const TYPES = ['単勝','複勝','枠連','馬連','ワイド','馬単','3連複','3連単','WIN5'];
-const FILE = 'bets.json';
+const FILE = 'bets.json', PFILE = 'predictions.json'; // 馬券と予想は別のファイル
 
 // ---------- 端末に覚えておくもの ----------
 const store = {
@@ -23,6 +23,7 @@ const store = {
 };
 let cfg = store.get('keiba.cfg') || { repo: 'kodama708/keiba-data', token: '' };
 let bets = (store.get('keiba.cache') || {}).bets || [];
+let preds = (store.get('keiba.pcache') || {}).predictions || [];
 
 // ---------- GitHub とのやりとり ----------
 const b64enc = str => { const b = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
@@ -31,30 +32,31 @@ const api = (path, opt = {}) => fetch(`https://api.github.com/repos/${cfg.repo}/
   cache: 'no-store', ...opt,
   headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) }
 });
-async function fetchData(){
-  const r = await api(FILE + '?t=' + Date.now());
-  if (r.status === 404) return { data: { bets: [] }, sha: null };
+async function fetchData(file = FILE, key = 'bets'){
+  const r = await api(file + '?t=' + Date.now());
+  if (r.status === 404) return { data: { [key]: [] }, sha: null };
   if (r.status === 401 || r.status === 403) throw new Error('トークンが正しくないか、権限が足りません。設定を見直してください。');
   if (!r.ok) throw new Error('読み込みに失敗しました（' + r.status + '）');
   const j = await r.json();
-  const data = JSON.parse(b64dec(j.content || '') || '{"bets":[]}');
-  return { data: Array.isArray(data.bets) ? data : { bets: [] }, sha: j.sha };
+  const data = JSON.parse(b64dec(j.content || '') || '{}');
+  return { data: Array.isArray(data[key]) ? data : { [key]: [] }, sha: j.sha };
 }
-async function saveData(change, message){
+async function saveData(change, message, file = FILE, key = 'bets'){
   for (let attempt = 0; attempt < 2; attempt++){
-    const { data, sha } = await fetchData();
-    data.bets = change(data.bets);
-    const r = await api(FILE, { method: 'PUT', body: JSON.stringify({ message, content: b64enc(JSON.stringify(data, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
-    if (r.ok){ setBets(data.bets); return; }
+    const { data, sha } = await fetchData(file, key);
+    data[key] = change(data[key]);
+    const r = await api(file, { method: 'PUT', body: JSON.stringify({ message, content: b64enc(JSON.stringify(data, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
+    if (r.ok){ (key === 'bets' ? setBets : setPreds)(data[key]); return; }
     if (r.status !== 409 && r.status !== 422) throw new Error('保存に失敗しました（' + r.status + '）');
   }
   throw new Error('同時に書き換えがあり、保存できませんでした。もう一度押してください。');
 }
 function setBets(b){ bets = b; store.set('keiba.cache', { bets, at: Date.now() }); renderAll(); }
+function setPreds(p){ preds = p; store.set('keiba.pcache', { predictions: preds, at: Date.now() }); renderYosou(); }
 async function sync(){
   const st = $('status');
   if (!cfg.token){ st.hidden = false; st.innerHTML = '記録とつなぐには、<a href="#settings">設定</a>でトークンを入れてください。'; return; }
-  try { const { data } = await fetchData(); setBets(data.bets); st.hidden = true; }
+  try { const { data } = await fetchData(); setBets(data.bets); setPreds((await fetchData(PFILE, 'predictions')).data.predictions); st.hidden = true; }
   catch (e){ st.hidden = false; st.textContent = (navigator.onLine ? '' : 'オフラインです。前回の記録を表示しています。') + (navigator.onLine ? e.message : ''); }
 }
 
@@ -216,7 +218,7 @@ function renderAnalysis(){
   $('a-ninki').innerHTML = groupTable(ninkiBand, NINKI);
 }
 function renderAll(){
-  renderHome(); renderList(); renderAnalysis();
+  renderHome(); renderList(); renderAnalysis(); renderYosou();
   $('meta').textContent = bets.length ? `記録 ${bets.length}点` : '創刊号';
 }
 
@@ -296,6 +298,151 @@ $('b-del').addEventListener('click', async () => {
 });
 $('b-cancel').addEventListener('click', () => { location.hash = 'list'; });
 
+// ---------- 予想の面（12/24） ----------
+// predictions.json の1件：id・date・course・raceNo・raceName・marks（mark 印／no 馬番／name 馬名／finish 着順／ninki 人気）
+//   ・reason（理由）・confidence（自信度 1〜3）・review（ふり返り）・tags（あとから Claude が付ける）・createdAt・updatedAt
+//   finish は数字か「中止・取消・除外」。結果がまだなら null
+const MARKS = ['◎', '○', '▲'], CONF = ['低', '中', '高'];
+let yFilter = 'wait', yDraft = null, yRes = null;
+const yDone = p => (p.marks || []).every(m => m.finish != null);
+const finText = f => typeof f === 'number' ? f + '着' : f;
+const yHead = p => `<span class="rdate">${fmtDate(p.date)}</span><b>${esc(p.course)}${esc(p.raceNo)}R</b>${p.raceName ? `<small>${esc(p.raceName)}</small>` : ''}`;
+const markLine = m => `<div class="mk${m.finish >= 1 && m.finish <= 3 ? ' in' : ''}"><span class="mm">${esc(m.mark)}</span><span class="un">${esc(m.no)}</span><span class="nm">${esc(m.name)}</span><span class="rs">${m.finish != null ? `<b>${esc(finText(m.finish))}</b>${m.ninki ? ` ${esc(m.ninki)}番人気` : ''}` : ''}</span></div>`;
+const pips = c => `<span class="pips" aria-label="自信度 ${CONF[c - 1] || ''}">自信 ${[1, 2, 3].map(i => `<i class="${i <= c ? 'on' : ''}"></i>`).join('')}</span>`;
+function yCard(p){
+  // 同じ「日付・競馬場・レース番号」の馬券があれば、並べて見せる
+  const mine = bets.filter(b => b.date === p.date && b.course === p.course && +b.raceNo === +p.raceNo), done = yDone(p);
+  const extra = (label, text) => `<p class="memo"><span>${label}</span>${esc(text)}</p>`;
+  return `<article class="rblock"><div class="rhead"><span class="rname">${yHead(p)}</span>${done ? '' : '<span class="wait">結果待ち</span>'}</div><div class="pb">
+    ${(p.marks || []).map(markLine).join('')}${p.reason ? `<p class="why">${esc(p.reason)}</p>` : ''}
+    ${(p.tags || []).length ? extra('タグ', p.tags.join('・')) : ''}${mine.length ? extra('買った馬券', sumText(mine)) : ''}${p.review ? extra('ふり返り', p.review) : ''}
+    <div class="act">${pips(p.confidence)}<button type="button" data-yed="${esc(p.id)}">予想を直す</button><button type="button" class="${done ? '' : 'hot'}" data-yrs="${esc(p.id)}">${done ? '結果を直す' : '結果を入れる'}</button></div></div></article>`;
+}
+function renderYosou(){
+  const a = preds.filter(p => yFilter === 'all' || !yDone(p)).sort((x, y) => String(y.date).localeCompare(String(x.date)) || (+y.raceNo || 0) - (+x.raceNo || 0));
+  $('y-cards').innerHTML = a.map(yCard).join('') || `<div class="empty"><p>${preds.length ? '結果待ちの予想はありません。' : 'まだ予想がありません。右下のボタンから書けます。'}</p></div>`;
+  document.querySelectorAll('#y-flt button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === yFilter));
+  // 分析の面の「予想」
+  const done = preds.filter(yDone);
+  $('ya-mark').innerHTML = yTable(MARKS.map(k => [k, done.flatMap(p => p.marks.filter(m => m.mark === k))]));
+  const top = p => p.marks.find(m => m.mark === '◎');
+  $('ya-conf').innerHTML = yTable([3, 2, 1].map(c => [CONF[c - 1], done.filter(p => +p.confidence === c).map(top).filter(Boolean)]));
+  const tags = [...new Set(done.flatMap(p => p.tags || []))];
+  $('ya-tag').innerHTML = tags.length ? yTable(tags.map(t => [t, done.filter(p => (p.tags || []).includes(t)).map(top).filter(Boolean)]).sort((x, y) => y[1].length - x[1].length))
+    : '<div class="empty"><p>予想がたまったら、Claude に「予想を整理して」と頼むと、ここに出ます。</p></div>';
+}
+function yTable(groups){
+  const rows = groups.map(([k, ms]) => [k, ms.filter(m => m.finish !== '取消' && m.finish !== '除外')]).filter(([, ms]) => ms.length);
+  if (!rows.length) return '<div class="empty"><p>まだ結果が入った予想がありません。</p></div>';
+  const rate = (ms, n) => pct(ms.filter(m => m.finish >= 1 && m.finish <= n).length / ms.length);
+  return `<table class="gt"><thead><tr><th>区分</th><th>件数</th><th>勝率</th><th>連対率</th><th>3着内率</th></tr></thead><tbody>${rows.map(([k, ms]) => `<tr><td>${esc(k)}</td><td>${ms.length}</td><td>${rate(ms, 1)}</td><td>${rate(ms, 2)}</td><td>${rate(ms, 3)}</td></tr>`).join('')}</tbody></table>`;
+}
+function yShow(v){
+  ['list', 'form', 'result'].forEach(k => $('yv-' + k).classList.toggle('on', k === v));
+  document.querySelectorAll('.yv.on .pscroll').forEach(el => { el.scrollTop = 0; });
+}
+let anMode = store.get('keiba.an') === 'yosou' ? 'yosou' : 'bets';
+function anShow(){
+  $('an-bets').hidden = anMode !== 'bets'; $('an-yosou').hidden = anMode !== 'yosou';
+  document.querySelectorAll('#an button').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === anMode));
+}
+$('an').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; anMode = b.dataset.a; store.set('keiba.an', anMode); anShow(); });
+$('y-flt').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; yFilter = b.dataset.f; renderYosou(); });
+$('t-yosou').addEventListener('click', () => yShow('list'));
+document.querySelectorAll('[data-yback]').forEach(b => b.addEventListener('click', () => yShow('list')));
+
+// 書く・直す
+const opt = (v, l, cur) => `<option value="${esc(v)}"${String(cur ?? '') === String(v) ? ' selected' : ''}>${esc(l)}</option>`;
+const seq = (n, from = 1) => Array.from({ length: n }, (_, i) => i + from);
+$('y-no').innerHTML = seq(12).map(n => opt(n, n + 'R')).join('');
+$('y-marks').innerHTML = MARKS.map((k, i) => `<div class="mi"><span>${k}</span><select id="y-u${i}" aria-label="${k}の馬番">${opt('', '馬番')}${seq(18).map(n => opt(n, n)).join('')}</select><input id="y-n${i}" aria-label="${k}の馬の名前" placeholder="馬の名前（空欄でもOK）"></div>`).join('');
+chipSet('y-course', COURSES);
+$('y-conf').innerHTML = CONF.map((c, i) => `<button type="button" data-v="${i + 1}">${c}</button>`).join('');
+const yChips = () => { pressChip('y-course', yDraft.course); pressChip('y-conf', String(yDraft.confidence)); };
+function yOpen(d){
+  yDraft = d;
+  $('y-title').textContent = d.id ? '予想を直す' : '予想を書く';
+  $('y-date').value = d.date; $('y-no').value = d.raceNo; $('y-name').value = d.raceName; $('y-why').value = d.reason;
+  MARKS.forEach((k, i) => { const m = d.marks.find(x => x.mark === k); $('y-u' + i).value = m?.no ?? ''; $('y-n' + i).value = m?.name ?? ''; });
+  $('y-del').hidden = !d.id && !d.kept; $('y-del').textContent = '消す'; $('y-msg').textContent = '';
+  yChips(); yShow('form');
+}
+function yRead(){
+  Object.assign(yDraft, { date: $('y-date').value, raceNo: +$('y-no').value, raceName: $('y-name').value.trim(), reason: $('y-why').value.trim(),
+    marks: MARKS.map((mark, i) => ({ mark, no: numOrNull($('y-u' + i).value), name: $('y-n' + i).value.trim() })) });
+  // 新しい予想の書きかけは、この端末に控えておく（途中でアプリを閉じても消えないように）
+  if (!yDraft.id) store.set('keiba.draft', yDraft);
+}
+$('yform').addEventListener('input', yRead); $('yform').addEventListener('change', yRead);
+$('y-course').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ yDraft.course = b.dataset.v; yChips(); yRead(); } });
+$('y-conf').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ yDraft.confidence = +b.dataset.v; yChips(); yRead(); } });
+$('y-new').addEventListener('click', () => {
+  const kept = store.get('keiba.draft');
+  yOpen(kept ? { ...kept, kept: true } : { date: today(), course: '', raceNo: 11, raceName: '', marks: [], reason: '', confidence: 2 });
+  if (kept) toast('書きかけの予想を開きました');
+});
+$('y-cards').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const p = preds.find(x => x.id === (b.dataset.yed || b.dataset.yrs)); if (!p) return;
+  const copy = JSON.parse(JSON.stringify(p));
+  if (b.dataset.yed) yOpen(copy); else yOpenRes(copy);
+});
+const needToken = msg => { if (cfg.token) return false; msg.innerHTML = '先に<a href="#settings">設定</a>でトークンを入れてください。'; return true; };
+async function ySave(msg, change, message, done){
+  const btns = ['y-save', 'y-del', 'yr-save']; btns.forEach(id => { $(id).disabled = true; });
+  msg.className = 'msg'; msg.textContent = '保存しています…';
+  try { await saveData(change, message, PFILE, 'predictions'); msg.textContent = ''; toast(done); yShow('list'); return true; }
+  catch (err){ msg.className = 'msg err'; msg.textContent = err.message; return false; }
+  finally { btns.forEach(id => { $(id).disabled = false; }); }
+}
+$('yform').addEventListener('submit', async e => {
+  e.preventDefault(); yRead();
+  const d = yDraft, msg = $('y-msg'), used = d.marks.filter(m => m.no), nos = used.map(m => m.no);
+  msg.className = 'msg err';
+  const ng = !d.date ? '日付を入れてください。' : !d.course ? '競馬場を選んでください。' : !d.marks[0].no ? '◎の馬番を選んでください。' : new Set(nos).size < nos.length ? '同じ馬番に2つの印が付いています。' : '';
+  if (ng){ msg.textContent = ng; return; }
+  if (needToken(msg)) return;
+  const now = new Date().toISOString(), id = d.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const rec = { date: d.date, course: d.course, raceNo: d.raceNo, raceName: d.raceName, reason: d.reason, confidence: d.confidence, updatedAt: now };
+  // 直したとき、馬番が変わっていない馬の結果は残す
+  const withRes = old => used.map(m => { const o = (old || []).find(x => x.no === m.no); return { ...m, finish: o?.finish ?? null, ninki: o?.ninki ?? null }; });
+  const name = `${rec.date} ${rec.course}${rec.raceNo}R`;
+  if (d.id) await ySave(msg, list => list.map(p => p.id === id ? { ...p, ...rec, marks: withRes(p.marks) } : p), `予想を修正: ${name}`, '修正しました');
+  else if (await ySave(msg, list => list.concat({ id, ...rec, marks: withRes(), review: '', tags: [], createdAt: now }), `予想: ${name}`, '保存しました')) store.del('keiba.draft');
+});
+$('y-del').addEventListener('click', async () => {
+  const b = $('y-del'); if (b.textContent === '消す'){ b.textContent = 'もう一度押すと消えます'; return; }
+  if (!yDraft.id){ store.del('keiba.draft'); yShow('list'); toast('書きかけを消しました'); return; }
+  const id = yDraft.id; await ySave($('y-msg'), list => list.filter(p => p.id !== id), '予想を削除: ' + id, '消しました');
+});
+
+// 結果を入れる
+function yOpenRes(p){
+  yRes = p; $('yr-msg').textContent = ''; $('yr-memo').value = p.review || '';
+  $('yr-head').innerHTML = `<div class="rname">${yHead(p)}</div>${p.reason ? `<p class="why">${esc(p.reason)}</p>` : ''}`;
+  yResRows(); yShow('result');
+}
+function yResRows(){
+  $('yr-rows').innerHTML = yRes.marks.map((m, i) => `<div class="rr">${markLine({ ...m, finish: null })}
+    <div class="chips five">${seq(5).map(n => `<button type="button" data-i="${i}" data-n="${n}" aria-pressed="${m.finish === n}">${n}着</button>`).join('')}</div>
+    <div class="two"><select data-fin="${i}" aria-label="6着以下">${opt('', '6着以下はここ')}${[...seq(13, 6), '中止', '取消', '除外'].map(v => opt(v, finText(v), m.finish)).join('')}</select>
+    <select data-pop="${i}" aria-label="人気">${opt('', '人気')}${seq(18).map(n => opt(n, n + '番人気', m.ninki)).join('')}</select></div></div>`).join('');
+}
+$('yr-rows').addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; const m = yRes.marks[b.dataset.i], n = +b.dataset.n; m.finish = m.finish === n ? null : n; yResRows(); });
+$('yr-rows').addEventListener('change', e => {
+  const { fin, pop } = e.target.dataset, v = e.target.value;
+  if (fin != null){ yRes.marks[fin].finish = v === '' ? null : isNaN(v) ? v : +v; yResRows(); }
+  if (pop != null) yRes.marks[pop].ninki = numOrNull(v);
+});
+$('yrform').addEventListener('submit', async e => {
+  e.preventDefault(); const msg = $('yr-msg'); msg.className = 'msg err';
+  if (!yDone(yRes)){ msg.textContent = '着順がまだの馬がいます。'; return; }
+  if (needToken(msg)) return;
+  const r = yRes, review = $('yr-memo').value.trim(), updatedAt = new Date().toISOString();
+  yFilter = 'all';
+  await ySave(msg, list => list.map(p => p.id !== r.id ? p : { ...p, review, updatedAt, marks: p.marks.map(m => { const x = r.marks.find(y => y.no === m.no); return x ? { ...m, finish: x.finish, ninki: x.ninki } : m; }) }), `予想の結果: ${r.date} ${r.course}${r.raceNo}R`, '結果を保存しました');
+});
+
 // ---------- 設定 ----------
 $('s-repo').value = cfg.repo || ''; $('s-token').value = cfg.token || '';
 $('setform').addEventListener('submit', async e => {
@@ -303,13 +450,13 @@ $('setform').addEventListener('submit', async e => {
   cfg = { repo: $('s-repo').value.trim() || 'kodama708/keiba-data', token: $('s-token').value.trim() };
   store.set('keiba.cfg', cfg);
   const msg = $('s-msg'); msg.className = 'msg'; msg.textContent = 'つないでいます…';
-  try { const { data } = await fetchData(); setBets(data.bets); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
+  try { const { data } = await fetchData(); setBets(data.bets); setPreds((await fetchData(PFILE, 'predictions')).data.predictions); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
   catch (err){ msg.className = 'msg err'; msg.textContent = err.message; }
 });
-$('s-clear').addEventListener('click', () => { store.del('keiba.cfg'); store.del('keiba.cache'); cfg = { repo: 'kodama708/keiba-data', token: '' }; $('s-token').value = ''; bets = []; renderAll(); $('s-msg').textContent = 'この端末からトークンと記録の控えを消しました。'; });
+$('s-clear').addEventListener('click', () => { store.del('keiba.cfg'); store.del('keiba.cache'); store.del('keiba.pcache'); store.del('keiba.draft'); cfg = { repo: 'kodama708/keiba-data', token: '' }; $('s-token').value = ''; bets = []; preds = []; renderAll(); $('s-msg').textContent = 'この端末からトークンと記録の控えを消しました。'; });
 
 // ---------- 画面の切り替え ----------
-const pages = ['home', 'list', 'add', 'analysis', 'settings'];
+const pages = ['home', 'yosou', 'list', 'add', 'analysis', 'settings'];
 function route(){
   const h = location.hash.slice(1), p = pages.includes(h) ? h : 'home';
   pages.forEach(k => { $('p-' + k).classList.toggle('on', k === p); const t = $('t-' + k); if (t){ if (k === p) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); } });
@@ -322,5 +469,5 @@ window.addEventListener('hashchange', route);
 // 折りたたみの開け閉めを覚えておく（絞り込みを変えても戻らないように）
 $('l-table').addEventListener('toggle', e => { const d = e.target; if (!d.matches?.('details.fold') || $('f-month').value || $('f-course').value || $('f-type').value) return; d.open ? openGroups.add(d.dataset.k) : openGroups.delete(d.dataset.k); }, true);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
-resetForm(); route(); renderAll(); sync();
+yShow('list'); anShow(); resetForm(); route(); renderAll(); sync();
 }

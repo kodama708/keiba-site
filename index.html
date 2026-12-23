@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700;800&family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261223a">
+<link rel="stylesheet" href="style.css?v=20261224a">
 </head>
 <body>
 <!-- 上の帯（12/21 全アプリ共通ルール）：左に小さな題字「馬券」、真ん中に記録の数、右に設定 -->
@@ -24,6 +24,7 @@
 
 <nav class="tabs" aria-label="面の切り替え">
   <a href="#home" id="t-home">一面</a>
+  <a href="#yosou" id="t-yosou">予想</a>
   <a href="#list" id="t-list">記録</a>
   <a href="#add" id="t-add">入力</a>
   <a href="#analysis" id="t-analysis">分析</a>
@@ -45,6 +46,39 @@
     <div class="fig"><svg id="chart" role="img" aria-label="通算収支の推移グラフ"></svg></div>
     <p class="figcap" id="chartcap"></p>
     <div id="h-recent" hidden></div>
+  </section>
+
+  <!-- 予想（12/24）：一覧・書く・結果 の3つを切り替える -->
+  <section class="page" id="p-yosou">
+    <div class="yv" id="yv-list">
+      <h2 class="kicker">予想<span class="rng" id="y-flt" role="group" aria-label="表示する予想"><button data-f="wait">結果待ち</button><button data-f="all">すべて</button></span></h2>
+      <div class="pscroll" id="y-cards"></div>
+      <button class="btn fab" type="button" id="y-new">予想を書く</button>
+    </div>
+    <div class="yv" id="yv-form">
+      <h2 class="kicker"><span id="y-title">予想を書く</span><button class="back" type="button" data-yback>もどる</button></h2>
+      <div class="pscroll"><form class="form" id="yform" autocomplete="off">
+        <label>日付<input type="date" id="y-date"></label>
+        <label>レース番号<select id="y-no"></select></label>
+        <div class="full"><span class="lb">競馬場</span><div class="chips" id="y-course"></div></div>
+        <label class="full">レース名 <small>空欄でもOK</small><input id="y-name"></label>
+        <div class="full"><span class="lb">印 <small>◎は必ず。○と▲は付けたいときだけ</small></span><div id="y-marks"></div></div>
+        <label class="full">理由 <small>自分の言葉で</small><textarea id="y-why" rows="4"></textarea></label>
+        <div class="full"><span class="lb">自信度</span><div class="chips three" id="y-conf"></div></div>
+        <div class="msg err" id="y-msg" role="alert"></div>
+        <div class="btns"><button class="btn danger left" type="button" id="y-del">消す</button><button class="btn right" type="submit" id="y-save">保存する</button></div>
+      </form></div>
+    </div>
+    <div class="yv" id="yv-result">
+      <h2 class="kicker"><span>結果を入れる</span><button class="back" type="button" data-yback>もどる</button></h2>
+      <div class="pscroll"><form class="form" id="yrform" autocomplete="off">
+        <div class="full" id="yr-head"></div>
+        <div class="full" id="yr-rows"></div>
+        <label class="full">ふり返り <small>ひとこと。空欄でもOK</small><input id="yr-memo"></label>
+        <div class="msg err" id="yr-msg" role="alert"></div>
+        <div class="btns"><button class="btn right" type="submit" id="yr-save">保存する</button></div>
+      </form></div>
+    </div>
   </section>
 
   <!-- 記録 -->
@@ -89,7 +123,16 @@
 
   <!-- 分析 -->
   <section class="page" id="p-analysis">
-    <div class="pscroll">
+    <h2 class="kicker anK">分析<span class="rng" id="an" role="group" aria-label="分析するもの"><button data-a="bets">馬券</button><button data-a="yosou">予想</button></span></h2>
+    <div class="pscroll" id="an-yosou">
+    <div class="grid2">
+      <div><h2 class="kicker">印ごとの成績<small>結果が出た予想</small></h2><div id="ya-mark"></div></div>
+      <div><h2 class="kicker">自信度ごとの成績<small>◎の馬</small></h2><div id="ya-conf"></div></div>
+      <div><h2 class="kicker">理由ごとの成績<small>◎の馬</small></h2><div id="ya-tag"></div></div>
+    </div>
+    <p class="note">勝率＝1着、連対率＝2着以内、3着内率＝3着以内の割合。取消・除外は数えず、中止は着外に数えます。件数が少ないうちは、偶然の影響が大きい数字です。</p>
+    </div>
+    <div class="pscroll" id="an-bets">
     <div class="grid2">
       <div><h2 class="kicker">券種別成績<small>単位：円</small></h2><div id="a-type"></div></div>
       <div><h2 class="kicker">競馬場別成績</h2><div id="a-course"></div></div>
@@ -117,6 +160,6 @@
 </main>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=20261223a"></script>
+<script src="app.js?v=20261224a"></script>
 </body>
 </html>

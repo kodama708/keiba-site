@@ -170,3 +170,47 @@ nav.tabs{position:static;flex:0 0 auto;order:2;padding-bottom:env(safe-area-inse
 .gt td:first-child{font:700 15px "Shippori Mincho B1",serif}
 .gt td:last-child{font-weight:700}
 @media(max-width:374px){.gt{font-size:12px}.gt th{font-size:11px}.gt td:first-child{font-size:13px}.gt th,.gt td{padding-left:3px}}
+/* ---------- 予想の面（12/24） ---------- */
+nav.tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.toast{bottom:calc(150px + env(safe-area-inset-bottom));white-space:nowrap}
+.yv{display:none}
+section.page.on > .yv.on{flex:1 1 0;min-height:0;display:flex;flex-direction:column;position:relative}
+.yv > *{flex:0 0 auto}
+.yv > .pscroll{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:24px}
+#yv-list > .pscroll{padding-bottom:84px}
+.yv h2.kicker,.anK{align-items:center;margin-bottom:6px !important}
+.yv .rng button,.anK .rng button{min-height:36px;font-size:13px;padding:0 12px}
+#p-analysis .pscroll[hidden]{display:none}
+#an-bets,#an-yosou{padding-top:12px}
+/* 右下の「予想を書く」ボタン */
+.fab{position:absolute;right:0;bottom:14px;min-height:56px;padding:8px 26px;font-size:19px;background:var(--red);border-color:var(--red);color:light-dark(#fff8ef,#1b1915)}
+.back{min-height:40px;padding:0 14px;border:1.5px solid var(--rule);background:var(--bg);color:var(--ink);font:700 14px "BIZ UDPGothic",sans-serif;cursor:pointer}
+.wait{font-size:13px;color:var(--red);white-space:nowrap}
+.pb{background:var(--bg);padding:8px 10px 10px}
+.mk{display:flex;align-items:baseline;gap:8px;padding:2px 0}
+.mm{font-size:18px}
+.un{font-weight:700;min-width:1.4em;text-align:right;font-variant-numeric:tabular-nums}
+.nm{flex:1;overflow-wrap:anywhere}
+.rs{font-size:13px;white-space:nowrap}.rs b{font-size:16px}
+.mk.in .rs b,.mk.in .mm{color:var(--red)}
+.why{margin:8px 0;font-size:15px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.memo{margin:8px 0;font-size:14px;border-top:1px solid var(--hair);padding-top:8px;overflow-wrap:anywhere}
+.memo span{color:var(--mute);margin-right:.7em;font-size:13px}
+.act{display:flex;align-items:center;gap:8px;margin-top:8px}
+.act button{min-height:44px;padding:0 10px;border:1.5px solid var(--hair);background:var(--bg);color:var(--ink);font:700 14px "BIZ UDPGothic",sans-serif;white-space:nowrap;cursor:pointer}
+.act button.hot{border-color:var(--rule)}
+.pips{margin-right:auto;font-size:13px;color:var(--mute);white-space:nowrap}
+.pips i{display:inline-block;width:9px;height:9px;border:1.5px solid var(--ink);border-radius:50%;margin-left:3px}
+.pips i.on{background:var(--ink)}
+.lb{display:block;font:700 14px "Shippori Mincho B1",serif;margin-bottom:4px}
+.lb small{font:400 12px "BIZ UDPGothic",sans-serif;color:var(--mute)}
+.mi{display:grid;grid-template-columns:28px 92px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px}
+.mi span{font-size:22px;text-align:center}.mi select{padding-right:4px}
+.yv .chips button{min-height:44px}
+.chips.three{display:grid;grid-template-columns:repeat(3,1fr)}
+.chips.five{display:grid;grid-template-columns:repeat(5,1fr)}.chips.five button{padding:4px 0}
+.rr{border-top:1px solid var(--hair);padding:10px 0 14px}.rr .mk{margin-bottom:6px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.btn.right{margin-left:auto}.btn.danger.left{margin-left:0}
+.yv .btn[hidden]{display:none}.yv .msg:empty{display:none}
+textarea{resize:vertical;line-height:1.6}
