@@ -18,18 +18,19 @@ const FILE = 'bets.json', PFILE = 'predictions.json'; // 馬券と予想は別�
 // ---------- 端末に覚えておくもの ----------
 const store = {
   get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k){ try { localStorage.removeItem(k); } catch {} }
 };
 let cfg = store.get('keiba.cfg') || { repo: 'kodama708/keiba-data', token: '' };
-let bets = (store.get('keiba.cache') || {}).bets || [];
-let preds = (store.get('keiba.pcache') || {}).predictions || [];
+// base：GitHub にある記録の控え。bets・preds：それに、まだ送っていない分を当てたもの（画面に出すのはこちら）
+const base = { bets: (store.get('keiba.cache') || {}).bets || [], predictions: (store.get('keiba.pcache') || {}).predictions || [] };
+let bets = base.bets, preds = base.predictions;
 
 // ---------- GitHub とのやりとり ----------
 const b64enc = str => { const b = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
 const b64dec = b64 => { const s = atob(b64.replace(/\n/g, '')); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new TextDecoder().decode(b); };
 const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${cfg.repo}${path}`, {
-  cache: 'no-store', ...opt,
+  cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(opt.method === 'PUT' ? 30000 : 15000) : undefined, ...opt,
   headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) }
 });
 const api = (path, opt) => gh('/contents/' + path, opt);
@@ -55,26 +56,76 @@ async function fetchData(file = FILE, key = 'bets'){
   if (!Array.isArray(data?.[key])) throw new Error(`記録のファイル（${file}）を読めませんでした。上書きしないように止めています。`);
   return { data, sha: j.sha };
 }
-async function saveData(change, message, file = FILE, key = 'bets'){
-  for (let attempt = 0; attempt < 2; attempt++){
-    const { data, sha } = await fetchData(file, key);
-    const before = data[key].length;
-    data[key] = change(data[key]);
-    if (data[key].length < before - 1) throw new Error('記録がまとめて減ってしまうので、保存を止めました。'); // 1回の操作で減るのは、消した1件だけのはず
-    const r = await api(file, { method: 'PUT', body: JSON.stringify({ message, content: b64enc(JSON.stringify(data, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
-    if (r.ok){ (key === 'bets' ? setBets : setPreds)(data[key]); return; }
-    if (r.status !== 409 && r.status !== 422) throw new Error('保存に失敗しました（' + r.status + '）');
-  }
-  throw new Error('同時に書き換えがあり、保存できませんでした。もう一度押してください。');
+
+// ---------- まだ送っていない分（12/25） ----------
+// 書いた・直した・消したことを、まずこの端末に控えてから送る。電波がなくても書けて、送る途中で閉じても消えないようにするため
+// 1件の形：key 見分ける番号・k 'bets'か'predictions'・t することの種類（DO の名前）・id 記録の番号・v 中身・msg 変更の説明
+const PEND = 'keiba.pending';
+let pend = store.get(PEND) || [];
+const FILES = { bets: FILE, predictions: PFILE };
+const DO = {
+  add: (l, o) => l.some(x => x.id === o.id) ? l : l.concat(o.v), // もう届いていたら足さない（返事だけ途切れたとき、二重にしないため）
+  edit: (l, o) => l.map(x => x.id === o.id ? { ...x, ...o.v } : x), // 変えた項目だけ。ほかの項目は、ほかの端末や Claude が書いたものを残す
+  del: (l, o) => l.filter(x => x.id !== o.id),
+  // 予想を直す：馬番が変わっていない馬の結果は残す
+  marks: (l, o) => l.map(x => x.id === o.id ? { ...x, ...o.v, marks: withRes(o.marks, x.marks) } : x),
+  result: (l, o) => l.map(x => x.id === o.id ? { ...x, ...o.v, marks: x.marks.map(m => { const r = o.marks.find(y => y.no === m.no); return r ? { ...m, finish: r.finish, ninki: r.ninki } : m; }) } : x)
+};
+const withRes = (used, old) => used.map(m => { const o = (old || []).find(x => x.no === m.no); return { ...m, finish: o?.finish ?? null, ninki: o?.ninki ?? null }; });
+const replay = (list, ops) => ops.reduce((l, o) => DO[o.t](l, o), list);
+const unsent = k => new Set(pend.filter(o => o.k === k && o.t !== 'del').map(o => o.id));
+// 前の値と違う項目だけを取り出す
+const changed = (old, rec) => Object.fromEntries(Object.entries(rec).filter(([k, v]) => JSON.stringify(v ?? null) !== JSON.stringify(old[k] ?? null)));
+function derive(){ bets = replay(base.bets, pend.filter(o => o.k === 'bets')); preds = replay(base.predictions, pend.filter(o => o.k === 'predictions')); renderAll(); }
+function keepPend(){
+  if (store.set(PEND, pend)) return true;
+  store.del('keiba.cache'); // 端末がいっぱいなら、GitHub から取り直せる控えのほうを消して場所を空ける
+  return store.set(PEND, pend);
 }
-function setBets(b){ bets = b; store.set('keiba.cache', { bets, at: Date.now() }); renderAll(); }
-function setPreds(p){ preds = p; store.set('keiba.pcache', { predictions: preds, at: Date.now() }); renderYosou(); }
+function setBase(k, list){ base[k] = list; store.set(k === 'bets' ? 'keiba.cache' : 'keiba.pcache', { [k]: list, at: Date.now() }); }
+// 画面から書くときは、必ずここを通る
+function change(k, t, id, more, msg){
+  const op = { key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), k, t, id, ...more, msg };
+  pend.push(op);
+  if (!keepPend()){ pend = pend.filter(o => o !== op); throw new Error('この端末がいっぱいで、控えられませんでした。空き容量を確かめてください。'); }
+  derive(); sync();
+}
+// 1つのファイルを最新にする。送っていない分があれば、最新の記録に当ててまとめて送る
+async function syncFile(k){
+  for (let attempt = 0; attempt < 3; attempt++){
+    const { data, sha } = await fetchData(FILES[k], k), ops = pend.filter(o => o.k === k), was = data[k];
+    if (ops.length){
+      const gone = ops.filter(o => o.t !== 'add' && o.t !== 'del' && !replay(was, ops.slice(0, ops.indexOf(o))).some(x => x.id === o.id)).length;
+      data[k] = replay(was, ops);
+      if (data[k].length < was.length - ops.filter(o => o.t === 'del').length) throw new Error('記録がまとめて減ってしまうので、保存を止めました。');
+      if (JSON.stringify(data[k]) !== JSON.stringify(was)){
+        const r = await api(FILES[k], { method: 'PUT', body: JSON.stringify({ message: ops.map(o => o.msg).join('\n'), content: b64enc(JSON.stringify(data, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
+        if (r.status === 409 || r.status === 422) continue; // 同時に書き換えがあった。最新を読み直してもう一度
+        if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error(BADKEY);
+        if (!r.ok) throw new Error('保存に失敗しました（' + r.status + '）');
+      }
+      const sent = new Set(ops.map(o => o.key)); pend = pend.filter(o => !sent.has(o.key)); keepPend();
+      if (gone) toast('直した記録は、ほかで消されていました');
+    }
+    setBase(k, data[k]); return;
+  }
+  throw new Error('同時に書き換えがあり、まだ送れていません。');
+}
+let syncing = false, again = false, retry;
 async function sync(){
   const st = $('status');
   if (!cfg.token){ st.hidden = false; st.innerHTML = '記録とつなぐには、<a href="#settings">設定</a>でトークンを入れてください。'; return; }
-  try { const { data } = await fetchData(); setBets(data.bets); setPreds((await fetchData(PFILE, 'predictions')).data.predictions); st.hidden = true; }
-  catch (e){ st.hidden = false; st.textContent = (navigator.onLine ? '' : 'オフラインです。前回の記録を表示しています。') + (navigator.onLine ? e.message : ''); }
+  if (syncing){ again = true; return; }
+  syncing = true; clearTimeout(retry); let err = null;
+  for (const k of ['bets', 'predictions']){ try { await syncFile(k); } catch (e){ err = err || e; if (offline(e)) break; } }
+  syncing = false; derive();
+  const n = pend.length, tail = n ? `まだ送っていない${n}件は、この端末に控えてあります。` : '';
+  st.hidden = !err;
+  if (err) st.textContent = offline(err) ? (n ? `電波がないようです。${tail}つながったら自動で送ります。` : 'オフラインです。前回の記録を表示しています。') : err.message + tail;
+  if (again){ again = false; return sync(); }
+  if (n) retry = setTimeout(sync, 30000);
 }
+const offline = e => e instanceof TypeError || e.name === 'AbortError' || e.name === 'TimeoutError';
 
 // ---------- 集計 ----------
 const stats = arr => {
@@ -97,13 +148,14 @@ function groupRaces(arr){
 const sumText = list => { const s = stats(list); return `${list.length}点・${s.n ? pm(s.profit) : '未確定'}`; };
 const sumCls = list => { const s = stats(list); return s.n ? cls(s.profit) : ''; };
 // 馬券1点＝2行（1行目：的中印・券種・買い目・収支／2行目：人気・オッズと購入→払戻）
+let unsentB = new Set(), unsentY = new Set();
 function betLine(b){
   const done = b.payout != null, hit = done && +b.payout > 0, p = done ? (+b.payout) - (+b.stake || 0) : 0;
   const pop = b.ninki != null ? esc(b.ninki) + '番人気' : '', odds = b.odds != null ? esc(b.odds) + '倍' : '';
   const po = [pop, odds].filter(Boolean).join('・');
   return `<div class="bet click ${hit ? 'hit' : ''}" data-id="${esc(b.id)}" tabindex="0" role="button">
     <div class="l1"><span class="stamp">${hit ? '的中' : ''}</span><span class="mark">${esc(b.type)}</span><span class="sel">${esc(b.selection)}</span><b class="pf ${done ? cls(p) : ''}">${done ? esc(pm(p)) : '<span class="pend">未確定</span>'}</b></div>
-    <div class="l2">${po ? po + '　' : ''}${yen(+b.stake || 0)} → ${done ? yen(+b.payout) : '未確定'}</div></div>`;
+    <div class="l2">${unsentB.has(b.id) ? '<span class="unsent">未送信</span>' : ''}${po ? po + '　' : ''}${yen(+b.stake || 0)} → ${done ? yen(+b.payout) : '未確定'}</div></div>`;
 }
 function raceBlock({ b, list }){
   return `<div class="rblock"><div class="rhead"><span class="rname"><span class="rdate">${fmtDate(b.date)}</span><b>${esc(b.course)}${b.raceNo ? esc(b.raceNo) + 'R' : ''}</b>${b.raceName ? `<small>${esc(b.raceName)}</small>` : ''}</span><span class="rsum ${sumCls(list)}">${esc(sumText(list))}</span></div>${list.map(betLine).join('')}</div>`;
@@ -234,6 +286,7 @@ function renderAnalysis(){
   $('a-ninki').innerHTML = groupTable(ninkiBand, NINKI);
 }
 function renderAll(){
+  unsentB = unsent('bets'); unsentY = unsent('predictions');
   renderHome(); renderList(); renderAnalysis(); renderYosou();
   $('meta').textContent = bets.length ? `記録 ${bets.length}点` : '創刊号';
 }
@@ -274,7 +327,6 @@ document.addEventListener('click', e => { const tr = e.target.closest('.bet[data
 document.addEventListener('keydown', e => { if (e.key === 'Enter'){ const tr = e.target.closest?.('.bet[data-id]'); if (tr) openEdit(tr.dataset.id); } });
 
 const numOrNull = v => v === '' ? null : Number(v);
-function busy(on){ ['b-save', 'b-del', 'b-cancel'].forEach(id => $(id).disabled = on); }
 function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
 
 $('betform').addEventListener('submit', async e => {
@@ -289,28 +341,26 @@ $('betform').addEventListener('submit', async e => {
     type: selType, selection: $('i-selection').value.trim(), ninki: numOrNull($('i-ninki').value), odds: numOrNull($('i-odds').value),
     stake: Number($('i-stake').value), payout: numOrNull($('i-payout').value), updatedAt: new Date().toISOString()
   };
-  busy(true); msg.className = 'msg'; msg.textContent = '保存しています…';
   try {
     if (editId){
-      const id = editId;
-      await saveData(list => list.map(b => b.id === id ? { ...b, ...rec } : b), `修正: ${rec.date} ${course}${rec.raceNo || ''}R ${selType}`);
+      const id = editId, old = bets.find(b => b.id === id); if (!old) throw new Error('この記録は、ほかで消されていました。');
+      change('bets', 'edit', id, { v: changed(old, rec) }, `修正: ${rec.date} ${course}${rec.raceNo || ''}R ${selType}`);
       toast('修正しました'); location.hash = 'list';
     } else {
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      await saveData(list => list.concat({ id, ...rec, createdAt: rec.updatedAt }), `記録: ${rec.date} ${course}${rec.raceNo || ''}R ${selType}`);
+      change('bets', 'add', id, { v: { id, ...rec, createdAt: rec.updatedAt } }, `記録: ${rec.date} ${course}${rec.raceNo || ''}R ${selType}`);
       store.set('keiba.last', { date: rec.date, course });
       toast('記録しました'); resetForm();
     }
   } catch (err){ msg.className = 'msg err'; msg.textContent = err.message; }
-  busy(false);
 });
 let delArmed = false;
 $('b-del').addEventListener('click', async () => {
   if (!delArmed){ delArmed = true; $('b-del').textContent = 'もう一度押すと削除'; setTimeout(() => { delArmed = false; $('b-del').textContent = '削除'; }, 4000); return; }
-  delArmed = false; const id = editId; busy(true);
-  try { await saveData(list => list.filter(b => b.id !== id), '削除: ' + id); toast('削除しました'); location.hash = 'list'; }
+  delArmed = false; const id = editId;
+  try { change('bets', 'del', id, {}, '削除: ' + id); toast('削除しました'); location.hash = 'list'; }
   catch (err){ $('a-msg').className = 'msg err'; $('a-msg').textContent = err.message; }
-  busy(false); $('b-del').textContent = '削除';
+  $('b-del').textContent = '削除';
 });
 $('b-cancel').addEventListener('click', () => { location.hash = 'list'; });
 
@@ -329,7 +379,7 @@ function yCard(p){
   // 同じ「日付・競馬場・レース番号」の馬券があれば、並べて見せる
   const mine = bets.filter(b => b.date === p.date && b.course === p.course && +b.raceNo === +p.raceNo), done = yDone(p);
   const extra = (label, text) => `<p class="memo"><span>${label}</span>${esc(text)}</p>`;
-  return `<article class="rblock"><div class="rhead"><span class="rname">${yHead(p)}</span>${done ? '' : '<span class="wait">結果待ち</span>'}</div><div class="pb">
+  return `<article class="rblock"><div class="rhead"><span class="rname">${yHead(p)}</span>${unsentY.has(p.id) ? '<span class="unsent">未送信</span>' : ''}${done ? '' : '<span class="wait">結果待ち</span>'}</div><div class="pb">
     ${(p.marks || []).map(markLine).join('')}${p.reason ? `<p class="why">${esc(p.reason)}</p>` : ''}
     ${(p.tags || []).length ? extra('タグ', p.tags.join('・')) : ''}${mine.length ? extra('買った馬券', sumText(mine)) : ''}${p.review ? extra('ふり返り', p.review) : ''}
     <div class="act">${pips(p.confidence)}<button type="button" data-yed="${esc(p.id)}">予想を直す</button><button type="button" class="${done ? '' : 'hot'}" data-yrs="${esc(p.id)}">${done ? '結果を直す' : '結果を入れる'}</button></div></div></article>`;
@@ -404,12 +454,9 @@ $('y-cards').addEventListener('click', e => {
   if (b.dataset.yed) yOpen(copy); else yOpenRes(copy);
 });
 const needToken = msg => { if (cfg.token) return false; msg.innerHTML = '先に<a href="#settings">設定</a>でトークンを入れてください。'; return true; };
-async function ySave(msg, change, message, done){
-  const btns = ['y-save', 'y-del', 'yr-save']; btns.forEach(id => { $(id).disabled = true; });
-  msg.className = 'msg'; msg.textContent = '保存しています…';
-  try { await saveData(change, message, PFILE, 'predictions'); msg.textContent = ''; toast(done); yShow('list'); return true; }
+function ySave(msg, args, done){
+  try { change('predictions', ...args); msg.textContent = ''; toast(done); yShow('list'); return true; }
   catch (err){ msg.className = 'msg err'; msg.textContent = err.message; return false; }
-  finally { btns.forEach(id => { $(id).disabled = false; }); }
 }
 $('yform').addEventListener('submit', async e => {
   e.preventDefault(); yRead();
@@ -420,16 +467,16 @@ $('yform').addEventListener('submit', async e => {
   if (needToken(msg)) return;
   const now = new Date().toISOString(), id = d.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const rec = { date: d.date, course: d.course, raceNo: d.raceNo, raceName: d.raceName, reason: d.reason, confidence: d.confidence, updatedAt: now };
-  // 直したとき、馬番が変わっていない馬の結果は残す
-  const withRes = old => used.map(m => { const o = (old || []).find(x => x.no === m.no); return { ...m, finish: o?.finish ?? null, ninki: o?.ninki ?? null }; });
   const name = `${rec.date} ${rec.course}${rec.raceNo}R`;
-  if (d.id) await ySave(msg, list => list.map(p => p.id === id ? { ...p, ...rec, marks: withRes(p.marks) } : p), `予想を修正: ${name}`, '修正しました');
-  else if (await ySave(msg, list => list.concat({ id, ...rec, marks: withRes(), review: '', tags: [], createdAt: now }), `予想: ${name}`, '保存しました')) store.del('keiba.draft');
+  if (d.id){
+    const old = preds.find(p => p.id === id); if (!old){ msg.textContent = 'この予想は、ほかで消されていました。'; return; }
+    ySave(msg, ['marks', id, { v: changed(old, rec), marks: used }, `予想を修正: ${name}`], '修正しました');
+  } else if (ySave(msg, ['add', id, { v: { id, ...rec, marks: withRes(used), review: '', tags: [], createdAt: now } }, `予想: ${name}`], '保存しました')) store.del('keiba.draft');
 });
 $('y-del').addEventListener('click', async () => {
   const b = $('y-del'); if (b.textContent === '消す'){ b.textContent = 'もう一度押すと消えます'; return; }
   if (!yDraft.id){ store.del('keiba.draft'); yShow('list'); toast('書きかけを消しました'); return; }
-  const id = yDraft.id; await ySave($('y-msg'), list => list.filter(p => p.id !== id), '予想を削除: ' + id, '消しました');
+  const id = yDraft.id; ySave($('y-msg'), ['del', id, {}, '予想を削除: ' + id], '消しました');
 });
 
 // 結果を入れる
@@ -456,19 +503,22 @@ $('yrform').addEventListener('submit', async e => {
   if (needToken(msg)) return;
   const r = yRes, review = $('yr-memo').value.trim(), updatedAt = new Date().toISOString();
   yFilter = 'all';
-  await ySave(msg, list => list.map(p => p.id !== r.id ? p : { ...p, review, updatedAt, marks: p.marks.map(m => { const x = r.marks.find(y => y.no === m.no); return x ? { ...m, finish: x.finish, ninki: x.ninki } : m; }) }), `予想の結果: ${r.date} ${r.course}${r.raceNo}R`, '結果を保存しました');
+  ySave(msg, ['result', r.id, { v: { review, updatedAt }, marks: r.marks.map(({ no, finish, ninki }) => ({ no, finish, ninki })) }, `予想の結果: ${r.date} ${r.course}${r.raceNo}R`], '結果を保存しました');
 });
 
 // ---------- 設定 ----------
 $('s-repo').value = cfg.repo || ''; $('s-token').value = cfg.token || '';
 $('setform').addEventListener('submit', async e => {
   e.preventDefault();
-  const old = cfg; cfg = { repo: $('s-repo').value.trim() || 'kodama708/keiba-data', token: $('s-token').value.trim() };
-  const msg = $('s-msg'); msg.className = 'msg'; msg.textContent = 'つないでいます…';
-  try { const { data } = await fetchData(), p = await fetchData(PFILE, 'predictions'); store.set('keiba.cfg', cfg); setBets(data.bets); setPreds(p.data.predictions); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
-  catch (err){ cfg = old; msg.className = 'msg err'; msg.textContent = err.message + (old.token ? ' 前の設定のままにしてあります。' : ''); } // つながるのを確かめてから覚える
+  const old = cfg, next = { repo: $('s-repo').value.trim() || 'kodama708/keiba-data', token: $('s-token').value.trim() }, msg = $('s-msg');
+  if (pend.length && next.repo !== old.repo){ msg.className = 'msg err'; msg.textContent = `まだ送っていない記録が${pend.length}件あります。送り終わってから、置き場所を変えてください。`; return; } // 別の置き場所へ送ってしまうのを防ぐ
+  cfg = next; msg.className = 'msg'; msg.textContent = 'つないでいます…';
+  try { const { data } = await fetchData(), p = await fetchData(PFILE, 'predictions'); store.set('keiba.cfg', cfg); setBase('bets', data.bets); setBase('predictions', p.data.predictions); derive(); sync(); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
+  catch (err){ cfg = old; msg.className = 'msg err'; msg.textContent = (offline(err) ? 'ネットにつながりませんでした。' : err.message) + (old.token ? ' 前の設定のままにしてあります。' : ''); } // つながるのを確かめてから覚える
 });
-$('s-clear').addEventListener('click', () => { store.del('keiba.cfg'); store.del('keiba.cache'); store.del('keiba.pcache'); store.del('keiba.draft'); cfg = { repo: 'kodama708/keiba-data', token: '' }; $('s-token').value = ''; bets = []; preds = []; renderAll(); $('s-msg').textContent = 'この端末からトークンと記録の控えを消しました。'; });
+$('s-clear').addEventListener('click', () => {
+  if (pend.length && !$('s-clear').dataset.sure){ $('s-clear').dataset.sure = 1; $('s-msg').className = 'msg err'; $('s-msg').textContent = `まだ送っていない記録が${pend.length}件あり、消すと戻りません。それでも消すなら、もう一度押してください。`; return; }
+  delete $('s-clear').dataset.sure; pend = []; store.del(PEND); base.bets = []; base.predictions = []; store.del('keiba.cfg'); store.del('keiba.cache'); store.del('keiba.pcache'); store.del('keiba.draft'); cfg = { repo: 'kodama708/keiba-data', token: '' }; $('s-token').value = ''; bets = []; preds = []; renderAll(); $('s-msg').textContent = 'この端末からトークンと記録の控えを消しました。'; });
 
 // ---------- 画面の切り替え ----------
 const pages = ['home', 'yosou', 'list', 'add', 'analysis', 'settings'];
@@ -484,5 +534,8 @@ window.addEventListener('hashchange', route);
 // 折りたたみの開け閉めを覚えておく（絞り込みを変えても戻らないように）
 $('l-table').addEventListener('toggle', e => { const d = e.target; if (!d.matches?.('details.fold') || $('f-month').value || $('f-course').value || $('f-type').value) return; d.open ? openGroups.add(d.dataset.k) : openGroups.delete(d.dataset.k); }, true);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
-yShow('list'); anShow(); resetForm(); route(); renderAll(); sync();
+window.addEventListener('online', sync);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); // 電波がなくても開けるようにする
+navigator.storage?.persist?.().catch(() => {});
+yShow('list'); anShow(); resetForm(); route(); derive(); sync();
 }
