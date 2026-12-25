@@ -28,23 +28,39 @@ let preds = (store.get('keiba.pcache') || {}).predictions || [];
 // ---------- GitHub とのやりとり ----------
 const b64enc = str => { const b = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
 const b64dec = b64 => { const s = atob(b64.replace(/\n/g, '')); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new TextDecoder().decode(b); };
-const api = (path, opt = {}) => fetch(`https://api.github.com/repos/${cfg.repo}/contents/${path}`, {
+const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${cfg.repo}${path}`, {
   cache: 'no-store', ...opt,
   headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) }
 });
+const api = (path, opt) => gh('/contents/' + path, opt);
+const BADKEY = 'トークンが正しくないか、権限が足りません。設定を見直してください。';
+// 「記録が0件」とみなすのは、ファイルが本当にまだないときだけ。読めなかったときは必ず止める（0件と思い込むと、次の保存で全部を上書きしてしまうため）
 async function fetchData(file = FILE, key = 'bets'){
   const r = await api(file + '?t=' + Date.now());
-  if (r.status === 404) return { data: { [key]: [] }, sha: null };
-  if (r.status === 401 || r.status === 403) throw new Error('トークンが正しくないか、権限が足りません。設定を見直してください。');
+  if (r.status === 404){
+    // 許可のないトークンにも 404 が返るので、置き場所を開けるかで見分ける
+    if ((await gh('')).ok) return { data: { [key]: [] }, sha: null };
+    throw new Error(BADKEY);
+  }
+  if (r.status === 401 || r.status === 403) throw new Error(BADKEY);
   if (!r.ok) throw new Error('読み込みに失敗しました（' + r.status + '）');
   const j = await r.json();
-  const data = JSON.parse(b64dec(j.content || '') || '{}');
-  return { data: Array.isArray(data[key]) ? data : { [key]: [] }, sha: j.sha };
+  let b64 = j.content;
+  if (!b64 && j.size !== 0){ // 1MB を超えると中身が空で返るので、別の読み方（100MB まで）で取る
+    const q = await gh('/git/blobs/' + j.sha);
+    if (!q.ok) throw new Error('読み込みに失敗しました（' + q.status + '）');
+    b64 = (await q.json()).content;
+  }
+  let data; try { data = JSON.parse(b64dec(b64 || '')); } catch {}
+  if (!Array.isArray(data?.[key])) throw new Error(`記録のファイル（${file}）を読めませんでした。上書きしないように止めています。`);
+  return { data, sha: j.sha };
 }
 async function saveData(change, message, file = FILE, key = 'bets'){
   for (let attempt = 0; attempt < 2; attempt++){
     const { data, sha } = await fetchData(file, key);
+    const before = data[key].length;
     data[key] = change(data[key]);
+    if (data[key].length < before - 1) throw new Error('記録がまとめて減ってしまうので、保存を止めました。'); // 1回の操作で減るのは、消した1件だけのはず
     const r = await api(file, { method: 'PUT', body: JSON.stringify({ message, content: b64enc(JSON.stringify(data, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
     if (r.ok){ (key === 'bets' ? setBets : setPreds)(data[key]); return; }
     if (r.status !== 409 && r.status !== 422) throw new Error('保存に失敗しました（' + r.status + '）');
@@ -447,11 +463,10 @@ $('yrform').addEventListener('submit', async e => {
 $('s-repo').value = cfg.repo || ''; $('s-token').value = cfg.token || '';
 $('setform').addEventListener('submit', async e => {
   e.preventDefault();
-  cfg = { repo: $('s-repo').value.trim() || 'kodama708/keiba-data', token: $('s-token').value.trim() };
-  store.set('keiba.cfg', cfg);
+  const old = cfg; cfg = { repo: $('s-repo').value.trim() || 'kodama708/keiba-data', token: $('s-token').value.trim() };
   const msg = $('s-msg'); msg.className = 'msg'; msg.textContent = 'つないでいます…';
-  try { const { data } = await fetchData(); setBets(data.bets); setPreds((await fetchData(PFILE, 'predictions')).data.predictions); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
-  catch (err){ msg.className = 'msg err'; msg.textContent = err.message; }
+  try { const { data } = await fetchData(), p = await fetchData(PFILE, 'predictions'); store.set('keiba.cfg', cfg); setBets(data.bets); setPreds(p.data.predictions); msg.textContent = `つながりました。記録は${data.bets.length}件です。`; $('status').hidden = true; }
+  catch (err){ cfg = old; msg.className = 'msg err'; msg.textContent = err.message + (old.token ? ' 前の設定のままにしてあります。' : ''); } // つながるのを確かめてから覚える
 });
 $('s-clear').addEventListener('click', () => { store.del('keiba.cfg'); store.del('keiba.cache'); store.del('keiba.pcache'); store.del('keiba.draft'); cfg = { repo: 'kodama708/keiba-data', token: '' }; $('s-token').value = ''; bets = []; preds = []; renderAll(); $('s-msg').textContent = 'この端末からトークンと記録の控えを消しました。'; });
 
